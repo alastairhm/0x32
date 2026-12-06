@@ -1,7 +1,7 @@
 ---
 title: "Roll Your Own Squid"
 date: 2026-12-06T15:30:00+00:00
-draft: true
+draft: false
 tags: ['tech','generative-art','javascript','lego','claude','ai','vibe-coding']
 categories: ['Technical']
 featured_image: "/snakes-and-squid/lego-squid.png"

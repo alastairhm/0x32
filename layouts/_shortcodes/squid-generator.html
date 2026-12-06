@@ -1,0 +1,75 @@
+{{/* Interactive squid/octopus generator. Usage in a post: {{< squid-generator >}}
+     Files: static/squid-generator/squid-generator.{js,css} */}}
+<link rel="stylesheet" href="{{ "squid-generator/squid-generator.css" | relURL }}">
+<div class="sqg">
+  <div class="sqg-grid">
+    <figure class="sqg-sheet">
+      <canvas id="sqg-cv" width="784" height="784" aria-label="Generated creature"></canvas>
+      <div class="sqg-busy" id="sqg-busy">Drawing…</div>
+      <figcaption class="sqg-cap"><span id="sqg-capL"></span><span id="sqg-capR"></span></figcaption>
+    </figure>
+
+    <form class="sqg-panel" id="sqg-ctl" autocomplete="off">
+      <div class="sqg-row">
+        <span class="sqg-lab">Style</span>
+        <div class="sqg-seg" role="radiogroup" aria-label="Style">
+          <label><input type="radio" name="style" id="sqg-st-print" value="print"><span>Block print</span></label>
+          <label><input type="radio" name="style" id="sqg-st-lego" value="lego"><span>LEGO</span></label>
+        </div>
+      </div>
+      <div class="sqg-row">
+        <span class="sqg-lab">Creature</span>
+        <div class="sqg-seg" role="radiogroup" aria-label="Creature">
+          <label><input type="radio" name="kind" id="sqg-k-squid" value="squid"><span>Squid</span></label>
+          <label><input type="radio" name="kind" id="sqg-k-octopus" value="octopus"><span>Octopus</span></label>
+          <label><input type="radio" name="kind" id="sqg-k-either" value="either"><span>Either</span></label>
+        </div>
+      </div>
+      <div class="sqg-row">
+        <label class="sqg-lab" for="sqg-seed">Seed</label>
+        <div class="sqg-seedrow">
+          <input id="sqg-seed" type="number" min="0" max="999999" inputmode="numeric">
+          <button type="button" class="sqg-btn go" id="sqg-roll">New creature</button>
+        </div>
+      </div>
+      <label class="sqg-check"><input type="checkbox" id="sqg-sym"> Symmetric tentacles</label>
+
+      <div class="sqg-row" id="sqg-printOpts">
+        <span class="sqg-lab">Ink</span>
+        <div class="sqg-swatches" id="sqg-inks"></div>
+        <div class="sqg-rangehead"><label class="sqg-lab" for="sqg-fade">Back tentacles fade</label><output id="sqg-fadeOut"></output></div>
+        <input type="range" id="sqg-fade" min="0" max="0.9" step="0.05">
+        <label class="sqg-check"><input type="checkbox" id="sqg-tex"> Stamp texture</label>
+      </div>
+
+      <div class="sqg-row" id="sqg-legoOpts">
+        <span class="sqg-lab">Colour</span>
+        <div class="sqg-swatches" id="sqg-schemes"></div>
+        <label class="sqg-check"><input type="checkbox" id="sqg-plate"> Blue baseplate</label>
+      </div>
+
+      <div class="sqg-acts">
+        <button type="button" class="sqg-btn" id="sqg-dlPng">Download PNG</button>
+        <button type="button" class="sqg-btn" id="sqg-dlCsv">Download parts CSV</button>
+        <button type="button" class="sqg-btn" id="sqg-cpLink" hidden>Copy link</button>
+      </div>
+      <p class="sqg-note" id="sqg-note" role="status"></p>
+    </form>
+  </div>
+
+  <section class="sqg-parts" id="sqg-partsSec">
+    <div class="head">
+      <div>
+        <h3 id="sqg-partsTitle">Parts list</h3>
+        <p class="sub" id="sqg-partsSub"></p>
+      </div>
+      <button type="button" class="sqg-btn" id="sqg-cpParts">Copy list</button>
+    </div>
+    <div class="sqg-tbl"><table>
+      <thead><tr><th>Qty</th><th>Part</th><th>Number</th><th>Colour</th></tr></thead>
+      <tbody id="sqg-partsBody"></tbody>
+    </table></div>
+    <p class="sqg-note" style="margin-top:8px">Part numbers are BrickLink's. Plate Round Corner 2×2 (7904) is new in 2026, so check it comes in your colour before ordering.</p>
+  </section>
+</div>
+<script src="{{ "squid-generator/squid-generator.js" | relURL }}" defer></script>

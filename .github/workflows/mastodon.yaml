@@ -57,14 +57,28 @@ jobs:
               base="${AFTER_SHA}^"
             fi
 
-            added_files=$(git diff --name-status --diff-filter=A "${base}" "${AFTER_SHA}" -- 'content/posts/*.md' | cut -f2)
+            # A post counts as new if this push added it, or if it was already
+            # in the repo as a draft and this push published it (draft: true
+            # -> false). Without the second case, a post merged as a draft and
+            # published in a later PR would never be announced.
+            new_files=""
+            while IFS=$'\t' read -r status file; do
+              [ -z "${file:-}" ] && continue
+              if [ "${status}" = "M" ]; then
+                if ! git show "${base}:${file}" 2>/dev/null | grep -q '^draft: true'; then
+                  continue
+                fi
+                echo "Newly published (was a draft): ${file}"
+              fi
+              new_files="${new_files}${file}"$'\n'
+            done < <(git diff --name-status --diff-filter=AM "${base}" "${AFTER_SHA}" -- 'content/posts/*.md')
 
-            if [ -z "${added_files}" ]; then
+            if [ -z "${new_files}" ]; then
               echo "No new posts in this push."
               exit 0
             fi
 
-            # A push/merge can add more than one post (e.g. a squash of several
+            # A push/merge can add or publish more than one post (e.g. a squash of several
             # post branches). Only toot once per merge, for the latest post by
             # its front-matter date.
             latest_file=""
@@ -82,7 +96,7 @@ jobs:
                 latest_date="${post_date}"
                 latest_file="${file}"
               fi
-            done <<< "${added_files}"
+            done <<< "${new_files}"
 
             if [ -z "${latest_file}" ]; then
               echo "No non-draft posts to announce."

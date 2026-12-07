@@ -9,7 +9,7 @@ featured_image: "/floppies/labels.png"
 
 Another one for the [generative art pile]({{< ref "snakes-and-squid.md" >}}). This time it's a riff on [10 PRINT]({{< ref "10print.md" >}}), the one-line program that prints a random `/` or `\` forever until the screen fills up with a maze.
 
-`floppies.py` does the same thing with 3.5" floppy disks. Instead of choosing between two slashes, each cell picks one of four ways for a disk to face. The cut corner, the metal shutter and the label then make the pattern.
+`floppies.py`, now in my [fractals](https://github.com/alastairhm/fractals) repo, does the same thing with 3.5" floppy disks. Instead of choosing between two slashes, each cell picks one of four ways for a disk to face. The cut corner, the metal shutter and the label then make the pattern.
 
 ![A grid of mostly black 3.5 inch floppy disks facing random directions](/floppies/default.png)
 
@@ -50,17 +50,23 @@ I did try a "proper" 10 PRINT mode, where every disk chose `/` or `\` and a line
 
 ## Trying it yourself
 
-It needs Python, and `cairosvg` if you want a PNG as well as the SVG. The handwritten labels use the free [Permanent Marker](https://fonts.google.com/specimen/Permanent+Marker) and [Caveat](https://fonts.google.com/specimen/Caveat) fonts if you have them installed.
+It's in the `floppies` folder of the [repo](https://github.com/alastairhm/fractals), and the README lists all the options:
 
 ```sh
-pip install cairosvg
+git clone https://github.com/alastairhm/fractals
+cd fractals
+python3 -m venv python/.venv
+source python/.venv/bin/activate
+pip install -r python/requirements.txt
 
-python3 floppies.py                          # 12x8 grid, classic colours
-python3 floppies.py --labels text            # handwritten labels
-python3 floppies.py --palette rainbow --gap 6
-python3 floppies.py --palette mono --colour "#1f3a68"
-python3 floppies.py --single 0.15            # more single density disks
-python3 floppies.py --big 0.1                # more 5.25" disks
+python floppies/floppies.py                          # 12x8 grid, classic colours
+python floppies/floppies.py --labels text            # handwritten labels
+python floppies/floppies.py --palette rainbow --gap 6
+python floppies/floppies.py --palette mono --colour "#1f3a68"
+python floppies/floppies.py --single 0.15            # more single density disks
+python floppies/floppies.py --big 0.1 -o lots.png    # more 5.25" disks
 ```
+
+It writes an SVG and a PNG. The handwritten labels use the free [Permanent Marker](https://fonts.google.com/specimen/Permanent+Marker) and [Caveat](https://fonts.google.com/specimen/Caveat) fonts if you have them installed.
 
 As with the others, `--seed` gives you the same picture every time. Leave it out and you get a new box of disks.

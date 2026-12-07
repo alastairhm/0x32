@@ -1,7 +1,7 @@
 ---
 title: "10 PRINT with Floppy Disks"
-date: 2026-12-06T19:45:00+00:00
-draft: true
+date: 2026-12-07T20:50:00+00:00
+draft: false
 tags: ['tech','retro','generative-art','python','art','claude','ai','vibe-coding']
 categories: ['Technical']
 featured_image: "/floppies/labels.png"

@@ -1,7 +1,7 @@
 ---
 title: "Cracks and Ripples"
-date: 2026-12-08T21:20:00+00:00
-draft: true
+date: 2026-12-08T21:33:00+00:00
+draft: false
 tags: ['tech','generative-art','python','art','claude','ai','vibe-coding']
 categories: ['Technical']
 featured_image: "/cracks-and-ripples/halftone-hub.png"

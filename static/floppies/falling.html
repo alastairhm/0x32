@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Falling Floppies</title>
+<meta name="claude:search" content="An endless animation of 3.5 inch and 5.25 inch floppy disks falling slowly down the screen and stacking up in a 10 PRINT style random tiling, each disk facing one of four directions. When the screen is full it holds for ten seconds, then every disk drops off the bottom and it starts again. Small controls switch colour palette and label style. Like a retro screensaver or a game of Tetris played with a box of old disks.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Permanent+Marker&family=Outfit:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: playful, retro screensaver.
+   IDEA: a disk box being filled, 10 PRINT style, one coin toss (x4) per disk.
+   PICTURE: the whole screen is the stack of falling floppies.
+   COLOUR and TYPE: floppies.py palettes on #14161a; Outfit for the tiny controls.
+   LAYOUT: full-bleed canvas, a small fading control strip top-left. */
+:root{color-scheme:dark;--bg:#14161a;--ink:#e9e6dc;--dim:#8d939b}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);overflow:hidden;font:14px/1.4 Outfit,system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.bar{position:fixed;top:12px;left:12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px;border-radius:12px;background:rgba(20,22,26,.82);backdrop-filter:blur(6px);transition:opacity .6s;z-index:2;max-width:calc(100vw - 24px)}
+.bar.hide{opacity:0}
+.bar button{font:inherit;font-weight:500;min-height:36px;padding:0 12px;border-radius:8px;border:1px solid #2e3238;background:#1d2025;color:var(--ink);cursor:pointer}
+.bar button[aria-pressed=true]{background:#e9e6dc;color:#14161a;border-color:#e9e6dc}
+.bar button:focus-visible{outline:2px solid #e6b800;outline-offset:2px}
+.sep{width:1px;height:22px;background:#2e3238;margin:0 2px}
+.status{position:fixed;top:14px;right:16px;font-weight:600;color:var(--dim);font-variant-numeric:tabular-nums;z-index:2;pointer-events:none;transition:opacity .4s}
+</style>
+<div class="bar" id="bar" role="toolbar" aria-label="Floppy options">
+  <button data-k="palette" data-v="classic">Classic</button>
+  <button data-k="palette" data-v="rainbow">Rainbow</button>
+  <span class="sep"></span>
+  <button data-k="labels" data-v="scribble">Scribbles</button>
+  <button data-k="labels" data-v="text">Names</button>
+  <button data-k="labels" data-v="blank">Blank</button>
+  <span class="sep"></span>
+  <button id="restart">Restart</button>
+</div>
+<div class="status" id="status"></div>
+<canvas id="c" aria-label="Floppy disks falling and stacking up"></canvas>
+
+<script>
+{
+const BG = '#14161a';
+const PALETTES = {
+  classic: [['#1c1c1e',6],['#3a3d42',3],['#1f3a68',1],['#b03a2e',1],['#2e7d4f',1],['#d9a400',1]],
+  rainbow: [['#d64541',1],['#e67e22',1],['#e6b800',1],['#2e8b57',1],['#2f6fb5',1],['#6c3483',1],['#1c1c1e',1],['#17a2a2',1]]
+};
+const STRIPES = ['#d64541','#2f6fb5','#2e8b57','#e6b800','#e67e22','#8e44ad'];
+const INKS = ['#1a2a6c','#222222','#1a2a6c','#8b1a1a'];
+const SINGLE_BODIES = ['#cfc8b8','#b8b4ab','#d8d2c2'];
+const BIG_BODIES = [['#18181a',8],['#2b2b2e',2],['#2a3550',1]];
+const TITLES = ['BACKUP 1993','TAX RETURN 94','WORKBENCH 1.3','KICKSTART 1.3','DELUXE PAINT','MONKEY ISLAND 2','LEMMINGS','ELITE','SAVE GAMES','DO NOT ERASE!','DEMOS','PD LIBRARY','VIRUS?!','ESSAY FINAL','ESSAY FINAL (2)','PHOTOS','QBASIC','PROJECT X','FONTS','DRIVERS','BOOT DISK','SPEEDBALL 2','SENSIBLE SOCCER','CANNON FODDER','X-COPY','WIN 3.1','DOS 6.22',"MUM'S RECIPES",'CV + LETTERS','MODS','TRACKER','DOOM','WOLF 3D','SIM CITY','CIV','TURRICAN II','CHAOS ENGINE','PRINTER DRIVER','NORTON UTILS','MISC','???','STUFF','DISK DOCTOR','COMPILERS','C64 EMU','MAGAZINE COVER DISK','ZOOL','FRONTIER','HOMEWORK','LOTUS 123'];
+const SUBTITLES = ['DISK {n} OF {m}','DISK {n}/{m}','{d}/{mo}/{y}','720K','1.44MB','COPY','ORIGINAL','v{n}.{m}','FORMATTED','DO NOT LEND','BACKUP','WRITE PROTECT!','WORKS?','BROKEN','NEW','SIDE A'];
+const FONTS = [["'Permanent Marker', cursive",0.85,'normal'],["Caveat, cursive",1.15,'bold']];
+
+const opts = {palette:'classic', labels:'scribble'};
+try { Object.assign(opts, JSON.parse(localStorage.getItem('floppies-opts') || '{}')); } catch (e) {}
+
+// --- seeded random, like Python's random.Random(seed) ---
+let seedState = 1;
+const rnd = () => { seedState |= 0; seedState = seedState + 0x6D2B79F5 | 0; let t = Math.imul(seedState ^ seedState >>> 15, 1 | seedState); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const uni = (a, b) => a + (b - a) * rnd();
+const rint = (a, b) => a + Math.floor(rnd() * (b - a + 1));
+const pick = a => a[Math.floor(rnd() * a.length)];
+const weighted = items => { const tot = items.reduce((s, i) => s + i[1], 0); let p = uni(0, tot); for (const [v, w] of items) { p -= w; if (p <= 0) return v; } return items[items.length - 1][0]; };
+const pad = n => String(n).padStart(2, '0');
+
+function shade(hex, f) {
+  let [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  [r, g, b] = [r, g, b].map(c => f >= 1 ? c + (255 - c) * (f - 1) : c * f).map(c => Math.max(0, Math.min(255, Math.round(c))));
+  return '#' + [r, g, b].map(c => c.toString(16).padStart(2, '0')).join('');
+}
+
+// --- drawing helpers in the 100x100 disk space ---
+function rr(x, y, w, h, r, fill, stroke, sw) {
+  X.beginPath(); X.roundRect ? X.roundRect(x, y, w, h, r) : X.rect(x, y, w, h);
+  if (fill) { X.fillStyle = fill; X.fill(); }
+  if (stroke) { X.strokeStyle = stroke; X.lineWidth = sw; X.stroke(); }
+}
+function circ(cx, cy, r, fill) { X.beginPath(); X.arc(cx, cy, r, 0, Math.PI * 2); X.fillStyle = fill; X.fill(); }
+function line(x1, y1, x2, y2, col, w) { X.beginPath(); X.moveTo(x1, y1); X.lineTo(x2, y2); X.strokeStyle = col; X.lineWidth = w; X.lineCap = 'round'; X.stroke(); }
+let X = null;
+
+function scribble(x0, y, width, ink) {
+  X.beginPath(); let x = x0, ph = uni(0, Math.PI * 2), first = true;
+  while (x < x0 + width) { const yy = y - 1.6 + uni(0.6, 1.6) * Math.sin(ph); first ? X.moveTo(x, yy) : X.lineTo(x, yy); first = false; x += uni(0.8, 1.6); ph += uni(1.6, 2.6); }
+  X.strokeStyle = ink; X.lineWidth = 0.7; X.lineCap = X.lineJoin = 'round'; X.stroke();
+}
+function subtitle() {
+  const m = rint(2, 6);
+  return pick(SUBTITLES).replace('{n}', rint(1, m)).replace('{m}', m).replace('{d}', pad(rint(1, 28))).replace('{mo}', pad(rint(1, 12))).replace('{y}', rint(86, 99));
+}
+function handText(text, x, y, maxW, size, ink, font) {
+  const [fam, fac, wt] = font; let fs = size * fac;
+  X.font = `${wt} ${fs}px ${fam}`; const w = X.measureText(text).width;
+  if (w > maxW) { fs *= maxW / w; X.font = `${wt} ${fs}px ${fam}`; }
+  X.save(); X.translate(x, y); X.rotate(uni(-2.5, 2.5) * Math.PI / 180);
+  X.fillStyle = ink; X.textBaseline = 'alphabetic'; X.fillText(text, 0, -0.8); X.restore();
+  return Math.min(maxW, w);
+}
+function labelMarks(mode, x0, rules, width, size) {
+  if (mode === 'blank') return;
+  const ink = pick(INKS);
+  if (mode === 'scribble') { for (const ry of rules.slice(0, rint(0, 3))) scribble(x0, ry, uni(width * .3, width * .9), ink); return; }
+  if (rnd() < 0.08) return;
+  const font = pick(FONTS), lines = [];
+  if (rnd() < 0.15 && rules.length > 2) lines.push(['strike', pick(TITLES)]);
+  lines.push(['text', pick(TITLES)]);
+  if (rnd() < 0.6) lines.push(['text', subtitle()]);
+  lines.forEach(([kind, txt], i) => {
+    const ry = rules[i]; if (ry === undefined) return;
+    const w = handText(txt, x0, ry, width, size, ink, font);
+    if (kind === 'strike') line(x0 - 1, ry - size * .35, x0 + w + 1, ry - size * .3, ink, size * .12);
+  });
+}
+
+function floppy35(body, single) {
+  const dark = shade(body, .7), light = shade(body, 1.25);
+  X.fillStyle = body; X.strokeStyle = dark; X.lineWidth = .8;
+  const p = new Path2D('M3,0 H92 L100,8 V97 Q100,100 97,100 H3 Q0,100 0,97 V3 Q0,0 3,0 Z'); X.fill(p); X.stroke(p);
+  rr(15, 0, 70, 39, 1.5, dark);
+  rr(22, 0, 50, 37, 1, '#b9bec5', '#8d939b', .6);
+  rr(22, 0, 50, 5, 0, '#d3d7dc');
+  rr(51, 6, 11, 26, 1, shade(body, .45));
+  X.fillStyle = light; X.fill(new Path2D('M8,4 L12,10 L4,10 Z'));
+  const wpOpen = rnd() < .3;
+  rr(3.5, 86, 7, 8, .8, shade(body, .4));
+  rr(4.2, wpOpen ? 86.7 : 90, 5.6, 3.3, 0, light);
+  if (!single) rr(89.5, 86, 7, 8, .8, shade(body, .4));
+  X.fillStyle = '#f4f1e8'; X.fill(new Path2D('M14,47 Q14,45 16,45 H84 Q86,45 86,47 V100 H14 Z'));
+  if (single) {
+    rr(14, 47, 72, 8, 0, '#3b4a5c');
+    X.font = 'bold 6px Helvetica, Arial, sans-serif'; X.fillStyle = '#f4f1e8'; X.textAlign = 'end'; X.fillText('1S', 80, 53.3); X.textAlign = 'start';
+    X.globalAlpha = .7; rr(18, 49.5, 26, 3, 0, '#f4f1e8'); X.globalAlpha = 1;
+  } else if (rnd() < .75) rr(14, 47, 72, 4, 0, pick(STRIPES));
+  const rules = [60, 70, 80, 90];
+  for (const ry of rules) line(18, ry, 82, ry, '#c9c4b5', .4);
+  labelMarks(opts.labels, 19, rules, 62, 9);
+}
+
+function floppy525(body) {
+  const media = '#5e4128', hub = '#8a6a45';
+  rr(0, 0, 100, 100, 1.2, body, shade(body, 1.6), .5);
+  rr(96.5, 22, 4, 7, 0, BG);
+  circ(37, 100, 2, BG); circ(63, 100, 2, BG);
+  X.strokeStyle = shade(body, 1.3); X.lineWidth = .4; X.stroke(new Path2D('M2.5,3 V97 M97.5,3 V20 M97.5,31 V97'));
+  rr(7, 5, 62, 22, .6, '#f4f1e8');
+  if (rnd() < .7) rr(7, 5, 62, 3.5, 0, pick(STRIPES));
+  const rules = [14, 19.5, 25];
+  for (const ry of rules) line(10, ry, 66, ry, '#c9c4b5', .35);
+  labelMarks(opts.labels, 11, rules, 54, 5.5);
+  circ(50, 52, 15, media); circ(50, 52, 10.5, hub); circ(50, 52, 7, BG);
+  circ(69, 56, 2.2, media);
+  rr(45, 70, 10, 26, 5, media);
+  X.globalAlpha = .6; rr(47, 73, 1.2, 20, .6, hub); X.globalAlpha = 1;
+}
+
+// Render one disk (already rotated, the 10 PRINT coin toss x4) to its own small canvas.
+function makeSprite(px, big) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = Math.ceil(px * DPR);
+  X = cv.getContext('2d'); X.scale(cv.width / 100, cv.height / 100);
+  X.translate(50, 50); X.rotate(pick([0, 90, 180, 270]) * Math.PI / 180); X.translate(-50, -50);
+  if (big) floppy525(weighted(BIG_BODIES));
+  else { const single = rnd() < .06; floppy35(single ? pick(SINGLE_BODIES) : weighted(PALETTES[opts.palette]), single); }
+  return cv;
+}
+
+// --- the stacking machine ---
+const cvs = document.getElementById('c'), ctx = cvs.getContext('2d');
+const statusEl = document.getElementById('status');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let DPR = 1, W = 0, H = 0, cell = 0, gap = 0, cols = 0, rows = 0, ox = 0;
+let heights = [], busy = [], disks = [], phase = 'fill', holdT = 0, spawnT = 0, spawnEvery = .2, filled = 0, resetT = 0;
+const HOLD = 10;
+
+function layout() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cvs.width = Math.round(W * DPR); cvs.height = Math.round(H * DPR);
+  cell = Math.max(52, Math.min(110, Math.min(W, H * 1.4) / 11));
+  gap = Math.max(3, Math.round(cell * .04));
+  cols = Math.max(2, Math.floor((W - gap) / (cell + gap)));
+  rows = Math.max(2, Math.floor((H - gap) / (cell + gap)));
+  ox = (W - (cols * (cell + gap) - gap)) / 2;
+}
+function rowY(r) { return H - gap - (r + 1) * cell - r * gap; } // r = 0 is the bottom row
+function colX(c) { return ox + c * (cell + gap); }
+
+function start() {
+  seedState = Math.floor(Math.random() * 1e9);
+  heights = Array(cols).fill(0); busy = Array(cols).fill(false);
+  disks = []; phase = 'fill'; filled = 0; spawnT = 0; holdT = 0;
+  // aim for the screen to fill in roughly 25-35 seconds
+  spawnEvery = Math.max(.08, Math.min(.5, 30 / (cols * rows)));
+  if (reduce) { while (spawn(true)); }
+}
+
+function spawn(instant) {
+  const free = [];
+  for (let c = 0; c < cols; c++) if (!busy[c] && heights[c] < rows) free.push(c);
+  if (!free.length) return false;
+  // occasionally a 5.25" disk takes a 2x2 block
+  if (rnd() < .07) {
+    const pairs = free.filter(c => c + 1 < cols && !busy[c + 1] && heights[c] === heights[c + 1] && rows - heights[c] >= 2);
+    if (pairs.length) {
+      const c = pick(pairs), r = heights[c], size = 2 * cell + gap;
+      heights[c] += 2; heights[c + 1] += 2; busy[c] = busy[c + 1] = !instant; filled += 4;
+      addDisk(makeSprite(size, true), c, [c, c + 1], colX(c), rowY(r + 1), size, instant);
+      return true;
+    }
+  }
+  const c = pick(free), r = heights[c];
+  heights[c]++; busy[c] = !instant; filled++;
+  addDisk(makeSprite(cell, false), c, [c], colX(c), rowY(r), cell, instant);
+  return true;
+}
+function addDisk(img, c, cs, x, ty, size, instant) {
+  disks.push({img, cs, x, y: instant ? ty : -size - gap - rnd() * cell * .5, ty, size,
+    vy: cell * (2.2 + rnd() * .6), landed: !!instant, bounce: 0, rot: 0, vr: 0, delay: 0});
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  if (phase === 'fill') {
+    spawnT += dt;
+    while (spawnT >= spawnEvery) { spawnT -= spawnEvery; spawn(false); }
+    if (filled >= cols * rows && disks.every(d => d.landed)) { phase = 'hold'; holdT = HOLD; }
+  } else if (phase === 'hold') {
+    holdT -= dt;
+    if (holdT <= 0) {
+      phase = 'drop';
+      for (const d of disks) { d.landed = false; d.vy = 0; d.delay = rnd() * .35 + (d.ty / H) * .15; d.vr = (rnd() - .5) * 3; }
+    }
+  } else if (phase === 'drop') {
+    let gone = true;
+    for (const d of disks) {
+      if (d.delay > 0) { d.delay -= dt; gone = false; continue; }
+      d.vy += 2600 * dt; d.y += d.vy * dt; d.rot += d.vr * dt;
+      if (d.y < H + d.size) gone = false;
+    }
+    if (gone) { phase = 'wait'; resetT = .8; }
+  } else if (phase === 'wait') {
+    resetT -= dt; if (resetT <= 0) start();
+  }
+
+  if (phase === 'fill' || phase === 'hold') {
+    for (const d of disks) {
+      if (!d.landed) {
+        d.y += d.vy * dt;
+        if (d.y >= d.ty) { d.y = d.ty; d.landed = true; d.bounce = 1; for (const c of d.cs) busy[c] = false; }
+      } else if (d.bounce > 0) d.bounce = Math.max(0, d.bounce - dt * 4);
+    }
+  }
+
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
+  for (const d of disks) {
+    const by = d.bounce ? -Math.sin(d.bounce * Math.PI) * cell * .05 * d.bounce : 0;
+    if (d.rot) {
+      ctx.save(); ctx.translate(d.x + d.size / 2, d.y + d.size / 2); ctx.rotate(d.rot);
+      ctx.drawImage(d.img, -d.size / 2, -d.size / 2, d.size, d.size); ctx.restore();
+    } else ctx.drawImage(d.img, d.x, d.y + by, d.size, d.size);
+  }
+  statusEl.textContent = phase === 'hold' ? `Disk box full · clearing in ${Math.ceil(holdT)}` : '';
+  requestAnimationFrame(frame);
+}
+
+// --- controls ---
+const bar = document.getElementById('bar');
+function syncButtons() { for (const b of bar.querySelectorAll('[data-k]')) b.setAttribute('aria-pressed', opts[b.dataset.k] === b.dataset.v); }
+bar.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.k) { opts[b.dataset.k] = b.dataset.v; try { localStorage.setItem('floppies-opts', JSON.stringify(opts)); } catch (err) {} syncButtons(); }
+  start();
+});
+let idle;
+function wake() { bar.classList.remove('hide'); clearTimeout(idle); idle = setTimeout(() => { if (!bar.matches(':hover,:focus-within')) bar.classList.add('hide'); }, 3500); }
+addEventListener('pointermove', wake); addEventListener('pointerdown', wake); addEventListener('keydown', wake);
+let rz;
+addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { layout(); start(); }, 250); });
+
+syncButtons(); layout(); wake();
+const go = () => { start(); requestAnimationFrame(t => { last = t; frame(t); }); };
+(document.fonts ? Promise.race([Promise.all([document.fonts.load("20px 'Permanent Marker'"), document.fonts.load("bold 20px Caveat")]), new Promise(r => setTimeout(r, 1500))]) : Promise.resolve()).then(go, go);
+}
+</script>
+</body>
+</html>

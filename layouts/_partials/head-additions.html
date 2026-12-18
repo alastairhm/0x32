@@ -13,3 +13,6 @@
     <meta name="twitter:image" content="{{ . | absURL }}">
   {{ end }}
 {{ end }}
+
+{{/* Structured data: Person/Blog/WebSite on the homepage, BlogPosting on posts. */}}
+{{ partials.Include "jsonld.html" . }}

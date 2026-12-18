@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snake Maze Screensaver</title>
+<meta name="claude:search" content="A full-screen animated screensaver of striped cartoon snakes crawling across a black grid, growing into a maze of winding paths. Each snake wanders at random until it gets boxed in or crashes into another, then greys out; bigger snakes swallow smaller ones and grow longer. The board fades and starts over. A hidden panel sets snake count, speed, size, straightness, recklessness, length and colours.">
+
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body.idle { cursor: none; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #hud {
+    position: fixed; left: 16px; bottom: 16px; width: 270px;
+    background: rgba(12,12,14,.86); color: #ddd; border: 1px solid #333;
+    border-radius: 10px; padding: 12px 14px 10px;
+    font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    transition: opacity .4s; backdrop-filter: blur(4px);
+  }
+  body.idle #hud, #hud.off { opacity: 0; pointer-events: none; }
+  #hud h1 { font-size: 13px; margin: 0 0 6px; color: #fff; letter-spacing: .02em; }
+  #stats { color: #9a9; margin-bottom: 8px; white-space: pre; }
+  .row { display: grid; grid-template-columns: 82px 1fr 38px; align-items: center; gap: 6px; margin: 4px 0; }
+  .row output { text-align: right; color: #fff; }
+  input[type=range] { width: 100%; accent-color: #6c6; }
+  select, button {
+    background: #222; color: #eee; border: 1px solid #444; border-radius: 5px;
+    font: inherit; padding: 3px 6px;
+  }
+  button { cursor: pointer; }
+  button:hover, select:hover { border-color: #6c6; }
+  .btns { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  .keys { color: #777; margin-top: 8px; }
+  label.chk { display: flex; gap: 6px; align-items: center; margin: 6px 0 2px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  <h1>🐍 snake maze</h1>
+  <div id="stats"></div>
+  <div class="row"><span>snakes</span><input id="count" type="range" min="1" max="80" step="1"><output></output></div>
+  <div class="row"><span>speed</span><input id="speed" type="range" min="1" max="40" step="1"><output></output></div>
+  <div class="row"><span>cell size</span><input id="cell" type="range" min="4" max="24" step="1"><output></output></div>
+  <div class="row"><span>straight</span><input id="straight" type="range" min="0" max="0.95" step="0.05"><output></output></div>
+  <div class="row"><span>reckless</span><input id="reckless" type="range" min="0" max="1" step="0.05"><output></output></div>
+  <div class="row"><span>max length</span><input id="maxlen" type="range" min="10" max="310" step="10"><output></output></div>
+  <div class="row"><span>colour</span>
+    <select id="colour" style="grid-column: span 2">
+      <option value="solid">one colour per snake</option>
+      <option value="gradient">gradient along body</option>
+      <option value="mono">mono (white)</option>
+    </select>
+  </div>
+  <label class="chk"><input id="stripes" type="checkbox"> stripes</label>
+  <div class="btns">
+    <button id="restart">Restart (R)</button>
+    <button id="pause">Pause (Space)</button>
+    <button id="full">Fullscreen (F)</button>
+  </div>
+  <div class="keys">Bigger snakes eat smaller ones · H hides this panel · settings apply on restart</div>
+</div>
+
+<script>
+(() => {
+"use strict";
+
+// ------------------------------------------------------------------ settings
+const DEFAULTS = { count: 24, speed: 9, cell: 10, straight: 0.5, reckless: 0.3,
+                   maxlen: 40, colour: "solid", stripes: true };
+let S = { ...DEFAULTS };
+try { Object.assign(S, JSON.parse(localStorage.getItem("snakeSaver") || "{}")); } catch (e) {}
+const save = () => { try { localStorage.setItem("snakeSaver", JSON.stringify(S)); } catch (e) {} };
+
+const fmt = {
+  count: v => v, speed: v => v, cell: v => v + "px",
+  straight: v => (+v).toFixed(2), reckless: v => (+v).toFixed(2),
+  maxlen: v => (+v >= 310 ? "∞" : v),
+};
+for (const id of Object.keys(fmt)) {
+  const el = document.getElementById(id), out = el.parentElement.querySelector("output");
+  el.value = S[id]; out.textContent = fmt[id](S[id]);
+  el.addEventListener("input", () => {
+    S[id] = +el.value; out.textContent = fmt[id](el.value); save();
+    if (id === "speed" || id === "straight" || id === "reckless") return; // live
+    if (id === "count") return;                                            // live
+    scheduleRestart();
+  });
+}
+const colourEl = document.getElementById("colour"), stripesEl = document.getElementById("stripes");
+colourEl.value = S.colour; stripesEl.checked = S.stripes;
+colourEl.onchange = () => { S.colour = colourEl.value; save(); scheduleRestart(); };
+stripesEl.onchange = () => { S.stripes = stripesEl.checked; save(); scheduleRestart(); };
+
+let restartTimer = 0;
+function scheduleRestart() { clearTimeout(restartTimer); restartTimer = setTimeout(reset, 350); }
+
+// ------------------------------------------------------------------ helpers
+const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+const rand = Math.random;
+const pick = a => a[(rand() * a.length) | 0];
+
+function hsv(h, s, v) {
+  h = ((h % 1) + 1) % 1;
+  const i = Math.floor(h * 6), f = h * 6 - i;
+  const p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
+  const [r, g, b] = [[v, t, p], [q, v, p], [p, v, t], [p, q, v], [t, p, v], [v, p, q]][i % 6];
+  return [r * 255, g * 255, b * 255];
+}
+const shade = (c, f) => c.map(x => Math.max(0, Math.min(255, x * f)));
+const dull = c => { const g = (c[0] + c[1] + c[2]) / 3; return c.map(x => (x * 0.45 + g * 0.55) * 0.5); };
+const css = c => `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`;
+
+function chaikin(pts, rounds) {
+  for (let k = 0; k < rounds && pts.length >= 3; k++) {
+    const out = [pts[0]];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x0, y0] = pts[i], [x1, y1] = pts[i + 1];
+      out.push([0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1]);
+      out.push([0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1]);
+    }
+    out.push(pts[pts.length - 1]);
+    pts = out;
+  }
+  return pts;
+}
+function resample(pts, step) {
+  const out = [pts[0]];
+  let carry = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i], [x1, y1] = pts[i + 1];
+    const seg = Math.hypot(x1 - x0, y1 - y0);
+    if (!seg) continue;
+    let d = step - carry;
+    while (d <= seg) { const t = d / seg; out.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]); d += step; }
+    carry = seg - (d - step);
+  }
+  const last = pts[pts.length - 1], o = out[out.length - 1];
+  if (o[0] !== last[0] || o[1] !== last[1]) out.push(last);
+  return out;
+}
+
+// ------------------------------------------------------------------ canvas
+const cvs = document.getElementById("c"), ctx = cvs.getContext("2d");
+const bake = document.createElement("canvas"), bctx = bake.getContext("2d");
+let W, H, DPR, cols, rows, pitch, cell, ox, oy, owner;
+let snakes, effects, nextId, byId, deadList, round = 0, stats, spawnFails, roundStart, endAt, fade, paused = false;
+let hueBase, hueSlot;
+
+function reset() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  for (const c of [cvs, bake]) { c.width = W * DPR; c.height = H * DPR; }
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  bctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  bctx.clearRect(0, 0, W, H);
+  cell = S.cell; pitch = cell * 2;                     // wall = cell, as in maze_walk.py
+  cols = Math.max(4, Math.floor((W - cell) / pitch));
+  rows = Math.max(4, Math.floor((H - cell) / pitch));
+  ox = (W - (cols * pitch + cell)) / 2 + cell + cell / 2;
+  oy = (H - (rows * pitch + cell)) / 2 + cell + cell / 2;
+  owner = new Int32Array(cols * rows).fill(-1);
+  snakes = []; effects = []; nextId = 0; round++; byId = new Map(); deadList = [];
+  stats = { crashed: 0, stuck: 0, eaten: 0 };
+  spawnFails = 0; roundStart = performance.now(); endAt = 0; fade = 0;
+  hueBase = rand(); hueSlot = 0;
+}
+
+const px = (c) => [ox + c[0] * pitch, oy + c[1] * pitch];
+const idx = (x, y) => y * cols + x;
+const inside = (x, y) => x >= 0 && y >= 0 && x < cols && y < rows;
+
+// ------------------------------------------------------------------ snakes
+function nextHue() {
+  // golden-ratio steps give evenly spread, well separated hues
+  return hueBase + (hueSlot++) * 0.6180339887;
+}
+
+function trySpawn() {
+  for (let k = 0; k < 40; k++) {
+    const x = (rand() * cols) | 0, y = (rand() * rows) | 0;
+    if (owner[idx(x, y)] !== -1) continue;
+    let ok = true;
+    for (let dy = -1; dy <= 1 && ok; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (inside(nx, ny) && owner[idx(nx, ny)] !== -1) { ok = false; break; }
+    }
+    if (!ok) continue;
+    const s = {
+      id: nextId++, path: [[x, y]], target: null, dir: pick(DIRS), p: 0,
+      speedMul: 0.7 + rand() * 0.6, hue: nextHue(), state: "alive",
+      diedAt: 0, bump: null, tongue: rand(), tongueRate: 0.4 + rand() * 0.5,
+      cap: capNow(), gulps: [],
+    };
+    owner[idx(x, y)] = s.id;
+    snakes.push(s); byId.set(s.id, s);
+    choose(s, performance.now());
+    return true;
+  }
+  return false;
+}
+
+const capNow = () => (S.maxlen >= 310 ? Infinity : S.maxlen);
+const sizeOf = (s) => s.path.length + (s.target ? 1 : 0);
+
+function choose(s, now) {
+  const [x, y] = s.path[s.path.length - 1];
+  const free = [], others = [], prey = [];
+  for (const d of DIRS) {
+    const nx = x + d[0], ny = y + d[1];
+    if (!inside(nx, ny)) continue;
+    const o = owner[idx(nx, ny)];
+    if (o === -1) free.push(d);
+    else if (o !== s.id) {
+      others.push(d);
+      const v = byId.get(o);
+      if (v && sizeOf(v) < sizeOf(s)) prey.push(d);         // smaller snake next door: food
+    }
+  }
+  const all = free.concat(others);
+  if (!all.length || (!free.length && !prey.length && rand() >= S.reckless)) return die(s, "stuck", now);
+  let nd = (prey.length && rand() < 0.5) ? pick(prey)         // hungry: go for it
+         : (all.includes(s.dir) && rand() < S.straight) ? s.dir : pick(all);
+  if (prey.includes(nd)) {
+    eat(s, byId.get(owner[idx(x + nd[0], y + nd[1])]), now);
+  } else if (others.includes(nd)) {
+    if (rand() < S.reckless || !free.length) {                // BONK
+      s.dir = nd;
+      s.bump = [x + nd[0], y + nd[1]];
+      return die(s, "crashed", now);
+    }
+    nd = (free.includes(s.dir) && rand() < S.straight) ? s.dir : pick(free);
+  }
+  s.dir = nd;
+  s.target = [x + nd[0], y + nd[1]];
+  owner[idx(s.target[0], s.target[1])] = s.id;                // claim it now so others bash into it
+}
+
+function eat(s, v, now) {
+  const size = sizeOf(v);
+  for (const c of v.path) owner[idx(c[0], c[1])] = -1;
+  if (v.target) owner[idx(v.target[0], v.target[1])] = -1;
+  v.state = "eaten";
+  byId.delete(v.id);
+  const i = snakes.indexOf(v);
+  if (i >= 0) snakes.splice(i, 1);
+  const j = deadList.indexOf(v);
+  if (j >= 0) { deadList.splice(j, 1); rebake(now); }
+  s.cap += size;
+  s.gulps.push(now);
+  stats.eaten++;
+  spawnFails = 0;                                             // there's room again
+  const [hx, hy] = px(s.path[s.path.length - 1]);
+  effects.push({ kind: "chomp", x: hx, y: hy, t0: now, col: hsv(s.hue, 0.6, 1) });
+}
+
+function rebake(now) {
+  bctx.clearRect(0, 0, W, H);
+  for (const d of deadList) drawSnake(bctx, d, now, true);
+}
+
+function die(s, why, now) {
+  s.state = why; s.diedAt = now; s.target = null; s.p = 0;
+  stats[why]++;
+  if (why === "crashed") {
+    const [hx, hy] = px(s.path[s.path.length - 1]);
+    const [bx, by] = px(s.bump);
+    effects.push({ kind: "bonk", x: (hx + bx) / 2, y: (hy + by) / 2, t0: now, col: hsv(s.hue, 0.6, 1) });
+  }
+}
+
+function commit(s) {
+  s.path.push(s.target);
+  s.target = null;
+  if (s.path.length > s.cap) {
+    const [tx, ty] = s.path.shift();
+    owner[idx(tx, ty)] = -1;
+  }
+}
+
+function update(dt, now) {
+  for (const s of snakes.slice()) {
+    if (s.state !== "alive") continue;
+    s.p += S.speed * s.speedMul * dt;
+    while (s.state === "alive" && s.p >= 1) {
+      s.p -= 1;
+      commit(s);
+      choose(s, now);
+    }
+    s.crawl = s.path.length >= s.cap;
+  }
+  // keep the population topped up while there's room
+  const alive = snakes.filter(s => s.state === "alive").length;
+  if (alive < S.count && spawnFails < 30 && !endAt) {
+    if (trySpawn()) spawnFails = 0; else spawnFails++;
+  }
+  // bake dead snakes into the static layer once their death animation is over
+  for (let i = snakes.length - 1; i >= 0; i--) {
+    const s = snakes[i];
+    if (s.state !== "alive" && now - s.diedAt > 900) {
+      drawSnake(bctx, s, now, true);
+      deadList.push(s);
+      snakes.splice(i, 1);
+    }
+  }
+  effects = effects.filter(e => now - e.t0 < 700);
+  // end of round: everyone dead and nowhere left to spawn (or it has run for ages)
+  if (!endAt && ((alive === 0 && spawnFails >= 30) || now - roundStart > 240000)) endAt = now + 6000;
+  if (endAt && now > endAt) {
+    fade = Math.min(1, (now - endAt) / 1500);
+    if (fade >= 1) reset();
+  }
+}
+
+// ------------------------------------------------------------------ drawing
+function snakePoints(s) {
+  const pts = s.path.map(px);
+  if (s.state === "alive" && s.target) {
+    const a = px(s.path[s.path.length - 1]), b = px(s.target), t = s.p;
+    pts.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    if (s.crawl && pts.length > 2) {
+      const [t0, t1] = [pts[0], pts[1]];
+      pts[0] = [t0[0] + (t1[0] - t0[0]) * t, t0[1] + (t1[1] - t0[1]) * t];
+    }
+  } else if (s.state === "crashed" && s.bump) {
+    const a = px(s.path[s.path.length - 1]), b = px(s.bump);  // head squashed against the other snake
+    pts.push([a[0] + (b[0] - a[0]) * 0.22, a[1] + (b[1] - a[1]) * 0.22]);
+  }
+  if (pts.length === 1) pts.push([pts[0][0] + s.dir[0] * 0.01, pts[0][1] + s.dir[1] * 0.01]);
+  return pts;
+}
+
+function drawSnake(g, s, now, dead) {
+  const bodyR = cell * 0.5, tailR = Math.max(0.6, bodyR * 0.12), headR = bodyR * 1.3;
+  const step = Math.max(1, bodyR * 0.45);
+  let pts = resample(chaikin(snakePoints(s), 2), step);
+  if (pts.length < 2) pts.push([pts[0][0] + s.dir[0] * 0.01, pts[0][1] + s.dir[1] * 0.01]);
+  const n = pts.length - 1;
+
+  const baseCol = t => S.colour === "mono" ? [255, 255, 255]
+                     : S.colour === "gradient" ? hsv(s.hue + 0.32 * t, 0.75, 1)
+                     : hsv(s.hue, 0.75, 1);
+  const colAt = (i) => {
+    let c = baseCol(i / n);
+    if (S.stripes && ((i / Math.max(2, Math.round(bodyR * 1.6 / step))) | 0) % 2) c = shade(c, 0.7);
+    return dead ? dull(c) : c;
+  };
+  const taper = Math.max(1, Math.min((n * 0.45) | 0, (4 * pitch / step) | 0));
+  const neck = Math.max(1, Math.min((n * 0.1) | 0, (0.8 * pitch / step) | 0));
+  s.gulps = s.gulps.filter(t => now - t < 1600);
+  const gw = pitch * 0.7 / step;
+  const bulge = (i) => {
+    let m = 1;
+    for (const t of s.gulps) {
+      const at = (1 - (now - t) / 1600) * n, d = (i - at) / gw;
+      m += 0.55 * Math.exp(-d * d);
+    }
+    return m;
+  };
+  const radAt = (i) => bulge(i) * baseRad(i);
+  const baseRad = (i) => i < taper ? tailR + (bodyR - tailR) * Math.pow(i / taper, 0.8)
+                     : i > n - neck ? bodyR * (1 - 0.15 * (i - (n - neck)) / neck)
+                     : bodyR;
+
+  g.lineCap = "round"; g.lineJoin = "round";
+  // body: group consecutive segments with the same colour and width into one stroke
+  let i = 0;
+  while (i < n) {
+    const c = css(colAt(i)), r = radAt(i);
+    let j = i + 1;
+    while (j < n && css(colAt(j)) === c && Math.abs(radAt(j) - r) < 0.01) j++;
+    g.beginPath();
+    g.moveTo(pts[i][0], pts[i][1]);
+    for (let k = i + 1; k <= j; k++) g.lineTo(pts[k][0], pts[k][1]);
+    g.strokeStyle = c; g.lineWidth = r * 2; g.stroke();
+    i = j;
+  }
+
+  // head
+  const [hx, hy] = pts[pts.length - 1];
+  const [qx, qy] = pts[Math.max(0, pts.length - 4)];
+  let ang = Math.atan2(hy - qy, hx - qx);
+  if (pts.length < 4 || (hx === qx && hy === qy)) ang = Math.atan2(s.dir[1], s.dir[0]);
+  const ux = Math.cos(ang), uy = Math.sin(ang), vx = -uy, vy = ux;
+  const cx = hx + ux * headR * 0.3, cy = hy + uy * headR * 0.3;
+  let hcol = baseCol(1); if (dead) hcol = dull(hcol);
+
+  // tongue flicks in and out while alive
+  if (s.state === "alive") {
+    const ph = (now / 1000 * s.tongueRate + s.tongue) % 1;
+    if (ph < 0.3) {
+      const k = Math.sin(ph / 0.3 * Math.PI);
+      const tl = headR * 1.1 * k;
+      const rx = cx + ux * headR * 0.8, ry = cy + uy * headR * 0.8;
+      const tx = rx + ux * tl, ty = ry + uy * tl;
+      g.strokeStyle = "rgb(230,30,50)"; g.lineWidth = Math.max(0.8, cell * 0.09); g.lineCap = "round";
+      g.beginPath(); g.moveTo(rx, ry); g.lineTo(tx, ty);
+      for (const sg of [-1, 1]) {
+        g.moveTo(tx, ty);
+        g.lineTo(tx + ux * tl * 0.35 + vx * sg * tl * 0.3, ty + uy * tl * 0.35 + vy * sg * tl * 0.3);
+      }
+      g.stroke();
+    }
+  }
+
+  g.fillStyle = css(hcol);
+  g.beginPath(); g.ellipse(cx, cy, headR * 1.15, headR * 0.95, ang, 0, Math.PI * 2); g.fill();
+
+  // eyes: open while alive, shut when stuck, crossed out when crashed
+  const er = headR * 0.28;
+  for (const sg of [-1, 1]) {
+    const ex = cx + ux * headR * 0.35 + vx * sg * headR * 0.5;
+    const ey = cy + uy * headR * 0.35 + vy * sg * headR * 0.5;
+    if (s.state === "alive") {
+      g.fillStyle = "#fff"; g.beginPath(); g.arc(ex, ey, er, 0, Math.PI * 2); g.fill();
+      g.fillStyle = "#000"; g.beginPath(); g.arc(ex + ux * er * 0.3, ey + uy * er * 0.3, er * 0.55, 0, Math.PI * 2); g.fill();
+    } else {
+      g.strokeStyle = dead ? "#111" : "#000"; g.lineWidth = Math.max(0.8, er * 0.45); g.lineCap = "round";
+      g.beginPath();
+      if (s.state === "crashed") {
+        const d = er * 0.8;
+        g.moveTo(ex - d, ey - d); g.lineTo(ex + d, ey + d);
+        g.moveTo(ex + d, ey - d); g.lineTo(ex - d, ey + d);
+      } else {
+        g.moveTo(ex - vx * er, ey - vy * er); g.lineTo(ex + vx * er, ey + vy * er);
+      }
+      g.stroke();
+    }
+  }
+}
+
+function drawEffects(now) {
+  for (const e of effects) {
+    if (e.kind === "chomp") {
+      const t = (now - e.t0) / 700;
+      ctx.strokeStyle = `rgba(${e.col.map(v => v | 0).join(",")},${1 - t})`;
+      ctx.lineWidth = Math.max(1, cell * 0.3 * (1 - t));
+      ctx.beginPath(); ctx.arc(e.x, e.y, cell * (0.8 + t * 2.5), 0, Math.PI * 2); ctx.stroke();
+      continue;
+    }
+    const t = (now - e.t0) / 700, r0 = cell * (0.6 + t * 1.6), r1 = r0 + cell * (1.2 - t);
+    ctx.strokeStyle = `rgba(255,240,180,${1 - t})`;
+    ctx.lineWidth = Math.max(1, cell * 0.18 * (1 - t));
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4 + 0.3;
+      ctx.moveTo(e.x + Math.cos(a) * r0, e.y + Math.sin(a) * r0);
+      ctx.lineTo(e.x + Math.cos(a) * r1, e.y + Math.sin(a) * r1);
+    }
+    ctx.stroke();
+  }
+}
+
+function frame(now) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, cvs.width, cvs.height);
+  ctx.drawImage(bake, 0, 0);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  for (const s of snakes) if (s.state !== "alive") drawSnake(ctx, s, now, (now - s.diedAt) > 450);
+  for (const s of snakes) if (s.state === "alive") drawSnake(ctx, s, now, false);
+  drawEffects(now);
+  if (fade > 0) { ctx.fillStyle = `rgba(0,0,0,${fade})`; ctx.fillRect(0, 0, W, H); }
+}
+
+let last = performance.now(), statT = 0;
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!paused) update(dt, now);
+  frame(now);
+  if (now - statT > 250) {
+    statT = now;
+    const alive = snakes.filter(s => s.state === "alive").length;
+    document.getElementById("stats").textContent =
+      `round ${round}   grid ${cols}×${rows}\nalive ${alive}   stuck ${stats.stuck}   crashed ${stats.crashed}   eaten ${stats.eaten}` +
+      (paused ? "\n[paused]" : "");
+  }
+  requestAnimationFrame(loop);
+}
+
+// ------------------------------------------------------------------ controls
+const hud = document.getElementById("hud");
+document.getElementById("restart").onclick = reset;
+document.getElementById("pause").onclick = () => paused = !paused;
+const toggleFull = () => {
+  try { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); } catch (e) {}
+};
+document.getElementById("full").onclick = toggleFull;
+addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+  const k = e.key.toLowerCase();
+  if (k === "r") reset();
+  else if (k === "f") toggleFull();
+  else if (k === "h") hud.classList.toggle("off");
+  else if (k === " ") { paused = !paused; e.preventDefault(); }
+});
+let idleT = 0;
+const wake = () => { document.body.classList.remove("idle"); clearTimeout(idleT);
+  idleT = setTimeout(() => { if (!hud.matches(":hover")) document.body.classList.add("idle"); }, 3000); };
+addEventListener("mousemove", wake); addEventListener("touchstart", wake); wake();
+let rT = 0; addEventListener("resize", () => { clearTimeout(rT); rT = setTimeout(reset, 250); });
+
+reset();
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

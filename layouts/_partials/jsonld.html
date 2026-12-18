@@ -1,0 +1,45 @@
+{{- /*
+  jsonld.html: JSON-LD for 0x32++ (verified facts only).
+  Install: save as layouts/_partials/jsonld.html (NOT schema.html: that name would override the
+  embedded partial the theme already calls, which emits the itemprop metas). Then add to the end of head-additions.html:
+      {{ partials.Include "jsonld.html" . }}
+  Emits: home page -> Person + Blog (+ WebSite); posts -> BlogPosting. Nothing elsewhere.
+  Everything goes through jsonify, so quotes/HTML in titles cannot break the markup.
+*/ -}}
+{{- $site := .Site -}}
+{{- $base := $site.BaseURL | strings.TrimSuffix "/" -}}
+{{- $personID := printf "%s/#person" $base -}}
+{{- $blogID := printf "%s/#blog" $base -}}
+{{- $sameAs := slice
+    "https://bsky.app/profile/alastair-hm.bsky.social"
+    "https://www.instagram.com/alastair_hm/"
+    "https://github.com/alastairhm"
+    "https://mastodon.social/@alastair_hm"
+    "https://www.flickr.com/photos/doodle_m/"
+    "https://ahmphotos.wordpress.com/"
+    "https://www.zazzle.co.uk/store/doodle_m" -}}
+{{- $person := dict "@type" "Person" "@id" $personID "name" "Alastair Montgomery" "url" (printf "%s/" $base) "sameAs" $sameAs -}}
+{{- $graph := slice -}}
+{{- if .IsHome -}}
+  {{- $blog := dict "@type" "Blog" "@id" $blogID "url" (printf "%s/" $base) "name" $site.Title "description" $site.Params.description "inLanguage" "en-US" "author" (dict "@id" $personID) "publisher" (dict "@id" $personID) -}}
+  {{- $website := dict "@type" "WebSite" "@id" (printf "%s/#website" $base) "url" (printf "%s/" $base) "name" $site.Title "inLanguage" "en-US" "publisher" (dict "@id" $personID) -}}
+  {{- $graph = slice $person $blog $website -}}
+{{- else if and .IsPage (eq .Type "posts") (not .Params.draft) -}}
+  {{- $headline := .Title | plainify | strings.Truncate 110 "" -}}
+  {{- $post := dict "@type" "BlogPosting" "@id" (printf "%s#article" .Permalink) "mainEntityOfPage" .Permalink "url" .Permalink "headline" $headline "datePublished" (.Date.Format "2006-01-02T15:04:05Z07:00") "inLanguage" "en-US" "author" (dict "@id" $personID) "publisher" (dict "@id" $personID) "isPartOf" (dict "@id" $blogID) -}}
+  {{- if not .Lastmod.IsZero -}}{{- $post = merge $post (dict "dateModified" (.Lastmod.Format "2006-01-02T15:04:05Z07:00")) -}}{{- end -}}
+  {{- with .Params.description -}}{{- $post = merge $post (dict "description" (. | plainify)) -}}{{- end -}}
+  {{- with .Params.tags -}}{{- $post = merge $post (dict "keywords" (delimit . ", ")) -}}{{- end -}}
+  {{- /* only link an image that is really there (local static file or absolute URL) */ -}}
+  {{- with .Params.featured_image -}}
+    {{- if hasPrefix . "http" -}}
+      {{- $post = merge $post (dict "image" .) -}}
+    {{- else if os.FileExists (path.Join "static" .) -}}
+      {{- $post = merge $post (dict "image" (. | absURL)) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $graph = slice $post $person -}}
+{{- end -}}
+{{- if $graph }}
+<script type="application/ld+json">{{ dict "@context" "https://schema.org" "@graph" $graph | jsonify | safeJS }}</script>
+{{- end }}
